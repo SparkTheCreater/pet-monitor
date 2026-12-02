@@ -9,6 +9,11 @@
  * 运行时用 app_cfg_camera_algo、app_cfg_camera_score，框是否落在区域内用 app_cfg_box_inside。
  * 最多 APP_CAMERA_MAX 路，按文件里的顺序。
  * [base] 提供路径根，log_file 写了才把日志记进文件。写错时返回 BASE_ERR，*out 不动。
+ *
+ * 新增配置项：
+ * log_dir: 日志目录（绝对路径），优先于 log_file 的目录
+ * log_keep_days: 保留天数，0 表示使用默认值或不清理
+ * log_max_bytes: 最大总日志大小，0 表示使用默认值或无限制
  */
 #ifndef APP_CFG_H
 #define APP_CFG_H
@@ -76,6 +81,12 @@ typedef struct AppConfig
     char shot_dir[APP_PATH_MAX];
     /* 非空时日志追加到这个文件。已经拼成绝对路径。 */
     char log_file[APP_PATH_MAX];
+    /* 日志目录（绝对路径），优先于 log_file 的目录 */
+    char log_dir[APP_PATH_MAX];
+    /* 保留天数，0 表示使用默认值或不清理 */
+    int log_keep_days;
+    /* 最大总日志大小，0 表示使用默认值或无限制 */
+    int log_max_bytes;
     int email_enable;
     char host[APP_HOST_MAX];
     char user[APP_MAIL_MAX];

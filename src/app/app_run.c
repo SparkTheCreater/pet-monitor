@@ -13,6 +13,7 @@
 #include "app_mail.h"
 #include "app_watch.h"
 #include "base_path.h"
+#include "comm_log.h"
 #include "media_cfg.h"
 #include "media_dec.h"
 #include "media_jpeg.h"
@@ -216,9 +217,8 @@ static void LogSeen(const AppFact *fact, const AppVerdict *verdict)
     sec = time(NULL) + 8 * 3600;
     gmtime_r(&sec, &tm);
     strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
-    fprintf(stderr, "[app] %s %s cats=%d roi=%d keep=%d send=%d\n",
+    LOG_INFO("[app] %s cats=%d roi=%d keep=%d send=%d\n",
             stamp,
-            fact->camera != NULL ? fact->camera->name : "cam",
             fact->cats,
             fact->roi_cats,
             verdict->keep,
@@ -362,7 +362,7 @@ static void RunOnce(Lane *lane)
     pull = NULL;
     if (net_open(&source, lane->transport, &pull) != BASE_OK)
     {
-        fprintf(stderr, "[app] %s open failed\n", lane->camera->name);
+        LOG_ERROR("[app] %s open failed\n", lane->camera->name);
         return;
     }
     Publish(lane, pull);
@@ -405,10 +405,10 @@ static void RunOnce(Lane *lane)
             algo_open(&param, &ai) != BASE_OK || algo_add(ai, kind, path) != BASE_OK ||
             algo_set_callback(ai, kind, OnCat, &wait) != BASE_OK)
         {
-            fprintf(stderr, "[app] %s algo failed\n", lane->camera->name);
+            LOG_ERROR("[app] %s algo failed\n", lane->camera->name);
             goto done;
         }
-        fprintf(stderr, "[app] %s algo %d score %.2f\n", lane->camera->name, kind, (double)param.score_min);
+        LOG_INFO("[app] %s algo %d score %.2f\n", lane->camera->name, kind, (double)param.score_min);
     }
     while (!atomic_load(&g_stop))
     {
@@ -533,19 +533,7 @@ static void EnsureDir(const char *path)
     {
         return;
     }
-    fprintf(stderr, "[app] shot dir %s\n", path);
-}
-
-static void OpenLog(const char *path)
-{
-    if (path == NULL || path[0] == '\0')
-    {
-        return;
-    }
-    if (freopen(path, "a", stderr) == NULL)
-    {
-        fprintf(stderr, "[app] log file %s\n", path);
-    }
+    LOG_ERROR("[app] shot dir %s\n", path);
 }
 
 static int CoreOf(int index)
@@ -579,6 +567,7 @@ BaseStatus app_run(const char *ini_path)
     struct sigaction action;
     int i;
     int started;
+    char dir[APP_PATH_MAX];
     if (ini_path == NULL || ini_path[0] == '\0')
     {
         return BASE_ERR;
@@ -596,20 +585,68 @@ BaseStatus app_run(const char *ini_path)
         base_ini_free(ini);
         return BASE_ERR;
     }
-    OpenLog(app.log_file);
+
+    // Initialize logging
+    CommLogConfig config;
+    memset(&config, 0, sizeof(config));
+    config.queue_capacity = 256;
+    config.level = LOG_LEVEL_INFO;
+    config.console_level = LOG_LEVEL_INFO;
+    config.file_level = LOG_LEVEL_INFO;
+    config.install_crash_handler = 1;
+
+    // Determine log_dir based on AppConfig
+    if (app.log_dir[0] != '\0')
+    {
+        config.log_dir = app.log_dir;
+    }
+    else if (app.log_file[0] != '\0')
+    {
+        const char* last_slash = strrchr(app.log_file, '/');
+        if (last_slash != NULL)
+        {
+            size_t len = last_slash - app.log_file;
+            if (len < sizeof(dir) - 1)
+            {
+                memcpy(dir, app.log_file, len);
+                dir[len] = '\0';
+                config.log_dir = dir;
+            }
+        }
+    }
+    else
+    {
+        config.log_dir = NULL; // console-only mode
+    }
+
+    config.keep_days = app.log_keep_days;
+    config.max_total_bytes = app.log_max_bytes;
+
+    if (comm_log_init(&config) != 0)
+    {
+        LOG_ERROR("[app] comm_log_init failed\n");
+        base_ini_free(ini);
+        return BASE_ERR;
+    }
+
     EnsureDir(app.shot_dir);
     if (media_init() != BASE_OK)
     {
+        comm_log_flush();
+        comm_log_fini();
         base_ini_free(ini);
         return BASE_ERR;
     }
     mail = NULL;
     if (app_mail_open(&app, &mail) != BASE_OK)
     {
+        comm_log_flush();
+        comm_log_fini();
         media_deinit();
         base_ini_free(ini);
         return BASE_ERR;
     }
+
     memset(&action, 0, sizeof(action));
     action.sa_handler = OnStop;
     sigaction(SIGINT, &action, NULL);
@@ -661,6 +698,8 @@ BaseStatus app_run(const char *ini_path)
     }
     app_mail_close(mail);
     media_deinit();
+    comm_log_flush();
+    comm_log_fini();
     base_ini_free(ini);
     return started == app.camera_count ? BASE_OK : BASE_ERR;
 }

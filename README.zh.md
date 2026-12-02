@@ -53,7 +53,7 @@ ctest --test-dir build --output-on-failure
 
 | 段 | 作用 |
 | --- | --- |
-| `[base]` | `dir`，相对路径的根；`log_file`，写了才把日志追加进这个文件。 |
+| `[base]` | `dir`，相对路径的根；`log_file`，写了才把日志追加进这个文件；`log_dir`，可选日志目录；设置了就优先于 log_file 的父目录；`log_keep_days`，保留多少天的日志（0 表示默认 / 不清理，如样例）；`log_max_bytes`，最大日志总大小（0 表示默认 / 无限制，如样例）。 |
 | `[camera]` | 各路共用的 `timeout_ms` 和 `transport`（`tcp` 或 `udp`）。 |
 | `[camera.<名字>]` | 一路相机：`url`（`rtsp://`）、`place`、`algo`、`score_min`，可选 `roi`。 |
 | `[algo]` | 模型路径、缺省分数、`nms_iou`、队列深度、NPU 设备号。 |
@@ -349,8 +349,8 @@ sequenceDiagram
 这个仓库是一套框架，先把猫检测这条需求做完。录像、封装留在以后的项目里。
 
 - 每路相机一条线程，拉流、解码、推理串在一起。业务再加进去，慢的那一步会堵住这一路。更大的项目把这三步分到各自的线程，这件事也和性能管理绑在一起。
-- 线程还没有名字、心跳和看门狗，崩溃时也不写调用栈。
-- 还没有独立的日志线程，也没有统计计数。
+- 线程没有名称、心跳和看门狗；当安装崩溃处理程序时，崩溃（SIGSEGV、SIGABRT、SIGFPE、SIGILL、SIGBUS）会将回溯堆栈写入stderr和日志目录中的crash.log。
+- 内嵌的 comm-log（third_party/comm-log）已经提供独立的日志线程，仍然没有统计计数。
 - 还没有事件录像，录像相关的功能都没做。
 
 ## 许可

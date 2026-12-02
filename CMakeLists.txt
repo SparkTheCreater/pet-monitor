@@ -20,6 +20,9 @@ endif()
 add_library(base SHARED src/base/ini.c)
 target_include_directories(base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/base/include)
 
+# Add comm-log library
+add_subdirectory(third_party/comm-log)
+
 if(PM_PLATFORM STREQUAL "rk3588")
     set(PM_MPP_INCLUDE "" CACHE PATH "MPP headers")
     set(PM_RGA_INCLUDE "" CACHE PATH "librga headers")
@@ -106,7 +109,7 @@ add_library(app STATIC
 target_include_directories(app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/app/include)
 target_link_libraries(app
     PUBLIC base
-    PRIVATE net media algo OpenSSL::SSL OpenSSL::Crypto Threads::Threads
+    PRIVATE net media algo OpenSSL::SSL OpenSSL::Crypto Threads::Threads comm_log
 )
 
 add_executable(app_watch_test tests/app_watch_test.c)
@@ -154,6 +157,16 @@ if(PM_PLATFORM STREQUAL "stub")
     target_link_libraries(ini_test PRIVATE base media algo app)
     target_compile_definitions(ini_test PRIVATE "PM_INI_SAMPLE=\"${CMAKE_SOURCE_DIR}/conf/pet-monitor.ini\"")
     add_test(NAME ini_test COMMAND ini_test)
+
+    # Add comm-log unit test
+    add_executable(comm_log_fix_test third_party/comm-log/tests/comm_log_fix_test.cpp)
+    target_link_libraries(comm_log_fix_test PRIVATE comm_log Threads::Threads)
+    add_test(NAME comm_log_fix_test COMMAND comm_log_fix_test)
+
+    # Add new backtrace test
+    add_executable(comm_log_backtrace_test third_party/comm-log/tests/comm_log_backtrace_test.cpp)
+    target_link_libraries(comm_log_backtrace_test PRIVATE comm_log Threads::Threads)
+    add_test(NAME comm_log_backtrace_test COMMAND comm_log_backtrace_test)
 endif()
 
 if(PM_PLATFORM STREQUAL "rk3588")

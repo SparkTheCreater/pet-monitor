@@ -486,6 +486,10 @@ int32 LoggerFacade::LastIoError() const
 
 void LoggerFacade::Flush()
 {
+    if (m_thread == COMM_INVALID_THREAD)
+    {
+        return;
+    }
     uint64 target = m_dispatcher.LastSequence();
     if (!m_running.load() && target == 0)
     {
@@ -665,6 +669,10 @@ bool LoggerFacade::TryCleanup(const std::string& date_key, const std::string& ac
 
 void LoggerFacade::EnqueueRecord(LogRecord& record)
 {
+    if (m_thread == COMM_INVALID_THREAD)
+    {
+        return;
+    }
     m_dispatcher.Push(record, record.sequence);
 }
 

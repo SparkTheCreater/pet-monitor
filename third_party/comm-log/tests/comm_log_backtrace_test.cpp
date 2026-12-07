@@ -129,9 +129,15 @@ static void TestInitWithNullLogDir()
     int32 result = comm_log_init(&cfg);
     CHECK(result == 0); // 应该成功初始化，因为log_dir为NULL
 
-    // 测试写入控制台日志
-    LOG_INFO("Console only test");
+    // 超过队列容量仍须返回。没有写文件线程时不能把记录堆在队列里。
+    alarm(3);
+    for (int i = 0; i < 64; i++)
+    {
+        LOG_INFO("Console only test");
+    }
     LOG_ERROR_BT("Error with backtrace");
+    comm_log_flush();
+    alarm(0);
 
     comm_log_fini();
 }
@@ -149,9 +155,12 @@ static void TestInitWithEmptyLogDir()
     int32 result = comm_log_init(&cfg);
     CHECK(result == 0); // 应该成功初始化，因为log_dir为空字符串
 
-    // 测试写入控制台日志
+    // 测试写入控制台日志。没有写文件线程时 flush 必须返回。
     LOG_INFO("Console only test");
     LOG_ERROR_BT("Error with backtrace");
+    alarm(3);
+    comm_log_flush();
+    alarm(0);
 
     comm_log_fini();
 }

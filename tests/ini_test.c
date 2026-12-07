@@ -430,6 +430,41 @@ static void TestLayers(void)
         ExpectUntouched(0x5a, (unsigned char *)&app, "too many out");
         base_ini_free(ini);
     }
+
+    // Test new log_dir and related fields
+    ini = base_ini_parse(
+        "[base]\n"
+        "dir = /opt/pet\n"
+        "log_file = run.log\n"
+        "log_dir = /var/log/pet\n"
+        "log_keep_days = 7\n"
+        "log_max_bytes = 1048576\n");
+    memset(&app, 0x5a, sizeof(app));
+    ExpectStatus(app_cfg_from_ini(ini, &app), BASE_OK, "new log fields");
+    ExpectStr(app.log_dir, "/var/log/pet", "log dir");
+    ExpectInt(app.log_keep_days, 7, "log keep days");
+    ExpectInt(app.log_max_bytes, 1048576, "log max bytes");
+    base_ini_free(ini);
+
+    // Test default values for new fields
+    ini = base_ini_parse("[base]\ndir = /opt/pet\n");
+    memset(&app, 0x5a, sizeof(app));
+    ExpectStatus(app_cfg_from_ini(ini, &app), BASE_OK, "default log fields");
+    ExpectInt(app.log_keep_days, 0, "log keep days default");
+    ExpectInt(app.log_max_bytes, 0, "log max bytes default");
+    ExpectInt(app.log_dir[0], 0, "log dir empty by default");
+    base_ini_free(ini);
+
+    // Test log_dir priority over log_file's directory
+    ini = base_ini_parse(
+        "[base]\n"
+        "dir = /opt/pet\n"
+        "log_file = logs/run.log\n"
+        "log_dir = /var/log/pet\n");
+    memset(&app, 0x5a, sizeof(app));
+    ExpectStatus(app_cfg_from_ini(ini, &app), BASE_OK, "log dir priority");
+    ExpectStr(app.log_dir, "/var/log/pet", "log dir takes priority");
+    base_ini_free(ini);
 }
 
 int main(void)

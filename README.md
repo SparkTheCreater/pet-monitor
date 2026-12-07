@@ -53,7 +53,7 @@ ctest --test-dir build --output-on-failure
 
 | Section | What it sets |
 | --- | --- |
-| `[base]` | `dir`, the root for relative paths; `log_file`, set it to append the log to a file. |
+| `[base]` | `dir`, the root for relative paths; `log_file`, set it to append the log to a file; `log_dir`, optional log directory; when set, it takes priority over the parent directory of log_file; `log_keep_days`, how many days of logs to keep (0 means default / no cleanup, as in the sample ini); `log_max_bytes`, max total log size (0 means default / unlimited, as in the sample ini). |
 | `[camera]` | Shared `timeout_ms` and `transport` (`tcp` or `udp`). |
 | `[camera.<name>]` | One camera: `url` (`rtsp://`), `place`, `algo`, `score_min`, optional `roi`. |
 | `[algo]` | Model paths, default score, `nms_iou`, queue depth, NPU device. |
@@ -349,8 +349,8 @@ A failed read ends that attempt. The camera thread waits about two seconds and o
 This repository is a framework that finishes the cat-detection job. Recording and muxing belong to a later project.
 
 - Each camera runs on one thread, and pulling, decoding, and inference happen one after another. Another task added to that thread stalls the whole camera. A larger project gives each step its own thread, and that split is part of managing performance.
-- Threads have no names, no heartbeat, and no watchdog, and a crash does not write a stack trace.
-- There is no separate logging thread and no statistics counter.
+- Threads have no names, no heartbeat, and no watchdog; when the crash handler is installed, crashes (SIGSEGV, SIGABRT, SIGFPE, SIGILL, SIGBUS) write a backtrace to stderr and to crash.log in the log directory.
+- Vendored comm-log (third_party/comm-log) provides a separate logging thread, and there is still no statistics counter.
 - Event recording is not here. Nothing about recording is implemented.
 
 ## License

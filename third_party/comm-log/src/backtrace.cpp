@@ -8,52 +8,81 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <csignal>
 #include <fcntl.h>
 #include <sys/stat.h>
 
-// 用于避免在信号处理中使用非async-signal-safe函数
-static sig_atomic_t g_backtrace_written = 0;
 static sig_atomic_t g_crash_handled = 0;
-static char g_log_dir[512] = {0}; // 存储日志目录，供信号处理器使用
+static char g_log_dir[512] = {0};
 
-// 异步信号安全的写入函数
-static void write_async_safe(int fd, const char* msg, size_t len)
+static void write_all(int fd, const char* msg, size_t len)
 {
-    if (msg && len > 0 && !g_backtrace_written)
+    while (len > 0)
     {
-        write(fd, msg, len);
+        ssize_t n = write(fd, msg, len);
+        if (n <= 0)
+        {
+            return;
+        }
+        msg += n;
+        len -= (size_t)n;
     }
 }
 
-// 异步信号安全的十六进制写入函数
+static void write_uint_async_safe(int fd, unsigned value)
+{
+    char buf[10];
+    size_t n = 0;
+    if (value == 0)
+    {
+        write_all(fd, "0", 1);
+        return;
+    }
+    while (value > 0)
+    {
+        buf[n] = (char)('0' + (value % 10));
+        value /= 10;
+        n += 1;
+    }
+    while (n > 0)
+    {
+        n -= 1;
+        write_all(fd, &buf[n], 1);
+    }
+}
+
 static void write_hex_async_safe(int fd, uintptr_t addr)
 {
-    char hex_buf[18]; // "0x" + 16 hex chars + '\0'
-    hex_buf[0] = '0';
-    hex_buf[1] = 'x';
-    hex_buf[17] = '\0';
-    
-    // 将地址转换为十六进制字符串（反向）
-    for (int i = 15; i >= 2; i--)
+    char hex_buf[2 + sizeof(uintptr_t) * 2];
+    size_t i = sizeof(hex_buf);
+    while (i > 2)
     {
-        int digit = addr & 0xF;
-        hex_buf[i] = (digit < 10) ? ('0' + digit) : ('a' + digit - 10);
+        unsigned digit = (unsigned)(addr & 0xFu);
+        i -= 1;
+        hex_buf[i] = (char)((digit < 10) ? ('0' + digit) : ('a' + digit - 10));
         addr >>= 4;
     }
-    
-    write_async_safe(fd, hex_buf, 17);
+    hex_buf[0] = '0';
+    hex_buf[1] = 'x';
+    write_all(fd, hex_buf, sizeof(hex_buf));
 }
 
-// 异步信号安全的字符串写入函数
-static void write_str_async_safe(int fd, const char* str)
+static void write_signal_line(int fd, int sig)
 {
-    if (str)
-    {
-        size_t len = strlen(str);
-        write_async_safe(fd, str, len);
-    }
+    write_all(fd, "Signal ", 7);
+    write_uint_async_safe(fd, (unsigned)sig);
+    write_all(fd, " received\n", 10);
+}
+
+static void write_frame_line(int fd, unsigned index, uintptr_t addr)
+{
+    write_all(fd, "#", 1);
+    write_uint_async_safe(fd, index);
+    write_all(fd, " ", 1);
+    write_hex_async_safe(fd, addr);
+    write_all(fd, "\n", 1);
 }
 
 int32 comm_log_capture_backtrace(char* buf, uint32 buf_size, uint32 max_frames, uint32 skip_frames)
@@ -166,72 +195,75 @@ static struct sigaction g_old_sigfpe;
 static struct sigaction g_old_sigill;
 static struct sigaction g_old_sigbus;
 
+static int crash_log_path(char* path, size_t cap)
+{
+    size_t n = 0;
+    size_t t = 0;
+    size_t i = 0;
+    const char* tail = "/crash.log";
+    while (g_log_dir[n] != '\0')
+    {
+        n += 1;
+    }
+    while (tail[t] != '\0')
+    {
+        t += 1;
+    }
+    if (n == 0 || n + t + 1 > cap)
+    {
+        return -1;
+    }
+    for (i = 0; i < n; i++)
+    {
+        path[i] = g_log_dir[i];
+    }
+    for (i = 0; i < t; i++)
+    {
+        path[n + i] = tail[i];
+    }
+    path[n + t] = '\0';
+    return 0;
+}
+
 static void crash_handler(int sig)
 {
-    // 避免重入
+    void* stack[64];
+    int frame_count = 0;
+    int i = 0;
+    char path[512 + 16];
+    int fd = -1;
     if (g_crash_handled)
     {
-        signal(sig, SIG_DFL);
-        raise(sig);
         return;
     }
     g_crash_handled = 1;
 
-    // 写入stderr
-    char msg[256];
-    int len = snprintf(msg, sizeof(msg), "Signal %d received\n", sig);
-    if (len > 0 && len < (int)sizeof(msg))
+    write_signal_line(STDERR_FILENO, sig);
+    frame_count = backtrace(stack, (int)(sizeof(stack) / sizeof(stack[0])));
+    if (frame_count > 32)
     {
-        write(STDERR_FILENO, msg, len);
+        frame_count = 32;
+    }
+    for (i = 0; i < frame_count; i++)
+    {
+        write_frame_line(STDERR_FILENO, (unsigned)i, (uintptr_t)stack[i]);
     }
 
-    // 捕获backtrace（使用异步安全方式）
-    void* stack[64];
-    int frame_count = backtrace(stack, sizeof(stack)/sizeof(stack[0]));
-    
-    // 写入stderr
-    for (int i = 0; i < frame_count && i < 32; ++i)
+    if (crash_log_path(path, sizeof(path)) == 0)
     {
-        char line[128];
-        len = snprintf(line, sizeof(line), "#%d %p\n", i, stack[i]);
-        if (len > 0 && len < (int)sizeof(line))
+        fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0)
         {
-            write(STDERR_FILENO, line, len);
-        }
-    }
-
-    // 写入文件
-    if (g_log_dir[0] != '\0')
-    {
-        char path[512];
-        int path_len = snprintf(path, sizeof(path), "%s/crash.log", g_log_dir);
-        if (path_len > 0 && path_len < (int)sizeof(path))
-        {
-            int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-            if (fd >= 0)
+            write_signal_line(fd, sig);
+            for (i = 0; i < frame_count; i++)
             {
-                // 写入信号信息
-                write_async_safe(fd, msg, len);
-                
-                // 写入backtrace
-                for (int i = 0; i < frame_count && i < 32; ++i)
-                {
-                    char line[128];
-                    int line_len = snprintf(line, sizeof(line), "#%d %p\n", i, stack[i]);
-                    if (line_len > 0 && line_len < (int)sizeof(line))
-                    {
-                        write_async_safe(fd, line, line_len);
-                    }
-                }
-                
-                fsync(fd);
-                close(fd);
+                write_frame_line(fd, (unsigned)i, (uintptr_t)stack[i]);
             }
+            fsync(fd);
+            close(fd);
         }
     }
 
-    // 恢复默认处理并重新抛出信号
-    signal(sig, SIG_DFL);
     raise(sig);
 }
 
@@ -241,6 +273,11 @@ void comm_log_install_crash_handlers(void)
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = crash_handler;
     sigemptyset(&sa.sa_mask);
+    sigaddset(&sa.sa_mask, SIGSEGV);
+    sigaddset(&sa.sa_mask, SIGABRT);
+    sigaddset(&sa.sa_mask, SIGFPE);
+    sigaddset(&sa.sa_mask, SIGILL);
+    sigaddset(&sa.sa_mask, SIGBUS);
     sa.sa_flags = SA_RESETHAND;
 
     sigaction(SIGSEGV, &sa, &g_old_sigsegv);
@@ -273,9 +310,9 @@ void comm_log_uninstall_crash_handlers(void)
 
 #endif
 
-// 供外部调用的初始化函数，用于设置log_dir
 void comm_log_set_crash_log_dir(const char* log_dir)
 {
+#ifdef COMM_LOG_HAVE_EXECINFO
     if (log_dir && log_dir[0] != '\0')
     {
         strncpy(g_log_dir, log_dir, sizeof(g_log_dir) - 1);
@@ -285,4 +322,7 @@ void comm_log_set_crash_log_dir(const char* log_dir)
     {
         g_log_dir[0] = '\0';
     }
+#else
+    (void)log_dir;
+#endif
 }

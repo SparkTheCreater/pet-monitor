@@ -42,26 +42,91 @@ static void FreeJob(Job *job)
     job->name[0] = '\0';
 }
 
+static size_t AppendText(char *out, size_t n, size_t cap, const char *text)
+{
+    size_t len;
+    len = strlen(text);
+    if (n + len >= cap)
+    {
+        return n;
+    }
+    memcpy(out + n, text, len);
+    n += len;
+    out[n] = '\0';
+    return n;
+}
+
+static size_t AppendEscaped(char *out, size_t n, size_t cap, const char *text)
+{
+    size_t i;
+    for (i = 0; text[i] != '\0'; i++)
+    {
+        const char *rep;
+        char one[2];
+        if (text[i] == '&')
+        {
+            rep = "&amp;";
+        }
+        else if (text[i] == '<')
+        {
+            rep = "&lt;";
+        }
+        else if (text[i] == '>')
+        {
+            rep = "&gt;";
+        }
+        else if (text[i] == '"')
+        {
+            rep = "&quot;";
+        }
+        else
+        {
+            one[0] = text[i];
+            one[1] = '\0';
+            rep = one;
+        }
+        n = AppendText(out, n, cap, rep);
+    }
+    return n;
+}
+
+/* 正文用 cid 引用这张图，收件箱直接显示，不用再点附件。 */
+static void FillHtml(char *html, size_t cap, const char *title)
+{
+    size_t n;
+    html[0] = '\0';
+    n = 0;
+    n = AppendText(html, n, cap, "<p>");
+    n = AppendEscaped(html, n, cap, title);
+    n = AppendText(html, n, cap, "</p><img src=\"cid:shot\" alt=\"");
+    n = AppendEscaped(html, n, cap, title);
+    AppendText(html, n, cap, "\" style=\"max-width:100%;height:auto\">");
+}
+
 static void SendJob(const AppConfig *cfg, const Job *job)
 {
     AppEmailFile file;
     AppEmailMessage message;
     char subject[APP_NAME_MAX + 32];
     char filename[APP_NAME_MAX + 8];
+    char html[1024];
     char err[128];
     int status;
     snprintf(subject, sizeof(subject), "%s 看到猫", job->name);
     snprintf(filename, sizeof(filename), "%s.jpg", job->name);
+    FillHtml(html, sizeof(html), subject);
     memset(&file, 0, sizeof(file));
     file.data = job->jpeg;
     file.size = job->len;
     file.name = filename;
     file.type = "image/jpeg";
+    file.cid = "shot";
     memset(&message, 0, sizeof(message));
     message.from = cfg->from;
     message.to = cfg->to;
     message.subject = subject;
     message.text = subject;
+    message.html = html;
     message.files = &file;
     message.file_count = 1;
     err[0] = '\0';

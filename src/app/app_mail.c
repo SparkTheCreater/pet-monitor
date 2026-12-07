@@ -90,7 +90,7 @@ static size_t AppendEscaped(char *out, size_t n, size_t cap, const char *text)
     return n;
 }
 
-/* 正文用 cid 引用这张图，收件箱直接显示，不用再点附件。 */
+/* 正文用 cid 引用这张图。同一份 JPEG 再作为附件。 */
 static void FillHtml(char *html, size_t cap, const char *title)
 {
     size_t n;
@@ -105,7 +105,7 @@ static void FillHtml(char *html, size_t cap, const char *title)
 
 static void SendJob(const AppConfig *cfg, const Job *job)
 {
-    AppEmailFile file;
+    AppEmailFile file[2];
     AppEmailMessage message;
     char subject[APP_NAME_MAX + 32];
     char filename[APP_NAME_MAX + 8];
@@ -115,20 +115,24 @@ static void SendJob(const AppConfig *cfg, const Job *job)
     snprintf(subject, sizeof(subject), "%s 看到猫", job->name);
     snprintf(filename, sizeof(filename), "%s.jpg", job->name);
     FillHtml(html, sizeof(html), subject);
-    memset(&file, 0, sizeof(file));
-    file.data = job->jpeg;
-    file.size = job->len;
-    file.name = filename;
-    file.type = "image/jpeg";
-    file.cid = "shot";
+    memset(file, 0, sizeof(file));
+    file[0].data = job->jpeg;
+    file[0].size = job->len;
+    file[0].name = filename;
+    file[0].type = "image/jpeg";
+    file[0].cid = "shot";
+    file[1].data = job->jpeg;
+    file[1].size = job->len;
+    file[1].name = filename;
+    file[1].type = "image/jpeg";
     memset(&message, 0, sizeof(message));
     message.from = cfg->from;
     message.to = cfg->to;
     message.subject = subject;
     message.text = subject;
     message.html = html;
-    message.files = &file;
-    message.file_count = 1;
+    message.files = file;
+    message.file_count = 2;
     err[0] = '\0';
     status = app_email_send(&cfg->email, &message, err, sizeof(err));
     if (status != APP_EMAIL_OK)
